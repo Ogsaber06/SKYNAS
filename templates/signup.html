@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="auth-page">
+<div class="auth-container">
+    <div class="auth-box">
+        <h1>Sign Up</h1>
+        {% if error %}
+        <div class="alert alert-danger">
+            {{ error }}
+            {% if "Email already registered" in error %}
+            <p class="small">Note: Each email can only be registered to one account!</p>
+            {% endif %}
+        </div>
+        {% endif %}
+        <form id="signupForm" action="{{ url_for('signup') }}" method="POST">
+            <div class="form-group">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" required>
+            </div>
+            <div class="form-group">
+                <label for="password">Password</label>
+                <div class="password-input">
+                    <input type="password" id="password" name="password" required>
+                    <i class="fas fa-eye toggle-password"></i>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="email">Email Address</label>
+                <input type="email" id="email" name="email" required>
+                <small class="form-text">We'll send a verification code to this email</small>
+            </div>
+            <div class="form-group">
+                <label for="otp">Verification Code</label>
+                <div class="otp-input-group">
+                    <input type="text" id="otp" name="otp" required>
+                    <button type="button" id="sendOtpBtn" class="btn btn-secondary">Send Code</button>
+                </div>
+                <small class="form-text" id="otpStatus">Code not sent yet</small>
+            </div>
+            <button type="submit" class="btn btn-primary">Sign Up</button>
+        </form>
+        <div class="auth-footer">
+            Already have an account? <a href="{{ url_for('login') }}">Login</a>
+        </div>
+    </div>
+</div>
+</div>
+
+
+<script>
+function validateForm() {
+    const firstName = document.getElementById('first_name').value.trim();
+    if (firstName.includes(' ')) {
+        alert('Only enter your FIRST NAME (no spaces allowed)');
+        return false;
+    }
+    return true;
+}
+
+document.querySelectorAll('.toggle-password').forEach(icon => {
+    icon.addEventListener('click', function() {
+        const input = this.previousElementSibling;
+        const type = input.getAttribute('type') === 'password' ? 'text' : 'password';
+        input.setAttribute('type', type);
+        this.classList.toggle('fa-eye-slash');
+    });
+});
+
+let otpAttempts = 0;
+const maxOtpAttempts = 3;
+let otpTimer = null;
+
+document.getElementById('sendOtpBtn').addEventListener('click', function() {
+    const email = document.getElementById('email').value.trim();
+    if (!email) {
+        document.getElementById('otpStatus').textContent = 'Please enter your email first';
+        return;
+    }
+
+    if (otpAttempts >= maxOtpAttempts) {
+        document.getElementById('otpStatus').textContent = 'Maximum OTP attempts reached. Please try again later.';
+        return;
+    }
+
+    // Disable button for 1 minute
+    this.disabled = true;
+    otpAttempts++;
+    document.getElementById('otpStatus').textContent = `Sending OTP (Attempt ${otpAttempts}/${maxOtpAttempts})...`;
+
+   // Update the fetch call in both templates
+	fetch('/send_otp', {
+	    method: 'POST',
+	    headers: {
+		'Content-Type': 'application/json',
+	    },
+	    body: JSON.stringify({
+		email: email,
+		purpose: 'signup'
+	    })
+	})
+	.then(response => {
+	    if (!response.ok) {
+		return response.json().then(err => { throw err; });
+	    }
+	    return response.json();
+	})
+	.then(data => {
+	    if (data.success) {
+		const maskedEmail = maskEmail(data.email); // Helper function to mask email
+		document.getElementById('otpStatus').textContent = `OTP sent to ${maskedEmail}. Check your inbox.`;
+		
+		// Start countdown
+		let secondsLeft = 60;
+		otpTimer = setInterval(() => {
+		    secondsLeft--;
+		    document.getElementById('otpStatus').textContent = 
+		        `OTP sent. You can request a new one in ${secondsLeft} seconds.`;
+		    
+		    if (secondsLeft <= 0) {
+		        clearInterval(otpTimer);
+		        document.getElementById('sendOtpBtn').disabled = false;
+		        document.getElementById('otpStatus').textContent = 
+		            `You can request a new OTP now (${otpAttempts}/${maxOtpAttempts})`;
+		    }
+		}, 1000);
+	    } else {
+		throw data;
+	    }
+	})
+	.catch(error => {
+	    const errorMsg = error.error || 'Error sending OTP';
+	    document.getElementById('otpStatus').textContent = errorMsg;
+	    document.getElementById('sendOtpBtn').disabled = false;
+	    
+	    // Show error more prominently if needed
+	    if (errorMsg.includes('Application-specific password')) {
+		alert('Important: ' + errorMsg);
+	    }
+	});
+
+	// Helper function to mask email
+	function maskEmail(email) {
+	    const [name, domain] = email.split('@');
+	    const maskedName = name.length > 2 
+		? name.substring(0, 2) + '*'.repeat(name.length - 2)
+		: '*'.repeat(name.length);
+	    return maskedName + '@' + domain;
+	}
+});
+</script>
+{% endblock %}

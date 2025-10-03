@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NAS Storage Server</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+</head>
+<body>
+<div class="logo-header">
+  <div class="logo-container">
+    <div class="logo-brand">
+      <span class="logo-emoji">📤</span>
+      <span class="logo-sknas">SKYNAS</span>
+    </div>
+    <span class="logo-divider">/</span>
+    <div class="logo-taglines">
+      <span class="logo-storage">storage solutions</span>
+      <span class="logo-tagline">Your free storage system</span>
+    </div>
+  </div>
+</div>
+    <div class="container">
+        {% if request.endpoint not in ['login', 'signup', 'forgot_credentials', 'preview_file', 'preview_user_file'] %}
+        <div class="search-container">
+            <form action="{{ url_for('search') }}" method="get" class="search-form">
+                <div class="search-input-group">
+                    <input type="text" name="q" placeholder="Search files or folders..." required
+                           value="{{ request.args.get('q', '') }}">
+                    <button type="submit" class="search-button">
+                        <i class="fas fa-search"></i>
+                    </button>
+                    {% if request.args.get('q') %}
+                    <a href="{{ url_for(request.endpoint, **dict(request.args.to_dict(flat=False), q=''))}}" 
+                       class="clear-search">
+                        <i class="fas fa-times"></i>
+                    </a>
+                    {% endif %}
+                </div>
+            </form>
+        </div>
+        {% endif %}
+
+        {% block content %}{% endblock %}
+        
+        <div class="footer">
+            <p>© SKYNAS storage solutions. --Your free storage system. </p>
+            <p>Created by [ATREEM DAS] </p>
+            <p>-- v8.2 {beta} -- </p>
+            <p></p>
+            *The data is not encrypted. Store your data at your own risk. <p></p>
+            We are not responsible for any loses.*
+        </div>
+    </div>
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+    
+    <!-- Dark Mode Toggle -->
+<div class="theme-toggle">
+    <i class="fas fa-moon toggle-icon"></i>
+    <label class="toggle-switch">
+        <input type="checkbox" id="themeToggle">
+        <span class="toggle-slider"></span>
+    </label>
+    <i class="fas fa-sun toggle-icon"></i>
+</div>
+
+<script>
+    // Theme toggle functionality
+    const themeToggle = document.getElementById('themeToggle');
+    const body = document.body;
+    
+    // Check for saved theme preference or use system preference
+    const savedTheme = localStorage.getItem('theme');
+    const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    
+    if (savedTheme === 'dark' || (!savedTheme && systemPrefersDark)) {
+        body.classList.add('dark-mode');
+        themeToggle.checked = true;
+    }
+    
+    // Toggle theme
+    themeToggle.addEventListener('change', function() {
+        if (this.checked) {
+            body.classList.add('dark-mode');
+            localStorage.setItem('theme', 'dark');
+        } else {
+            body.classList.remove('dark-mode');
+            localStorage.setItem('theme', 'light');
+        }
+    });
+    
+        // Add this to your existing theme toggle script
+    document.addEventListener('DOMContentLoaded', function() {
+        // Handle file selections in dark mode
+        document.querySelectorAll('.file-checkbox').forEach(checkbox => {
+            checkbox.addEventListener('change', function() {
+                const item = this.closest('.file-list-item');
+                if (item) {
+                    item.classList.toggle('selected', this.checked);
+                }
+            });
+        });
+        
+        // Initialize any already selected items
+        document.querySelectorAll('.file-checkbox:checked').forEach(checkbox => {
+            const item = checkbox.closest('.file-list-item');
+            if (item) item.classList.add('selected');
+        });
+    });
+</script>
+</body>
+</html>

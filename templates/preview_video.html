@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="preview-container">
+    <h2>Preview: {{ filename }}</h2>
+    <video controls class="video-preview">
+        <source src="{{ file_url }}" type="video/mp4">
+        Your browser does not support the video tag.
+    </video>
+</div>
+{% endblock %}

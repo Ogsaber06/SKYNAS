@@ -1,0 +1,3 @@
+cloud-storage-bg.jpg (Light mode version):
+
+cloud-storage-bg-dark.jpg (Dark mode version):

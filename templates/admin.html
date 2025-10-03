@@ -1,0 +1,399 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="admin-dashboard">
+    <h1>Admin Dashboard</h1>
+    
+    <div class="admin-stats">
+        <div class="stat-card">
+            <h3>Total Users</h3>
+            <p>{{ total_users }}</p>
+        </div>
+        <div class="stat-card">
+            <h3>Total Storage Used</h3>
+            <p>{{ total_storage }}</p>
+        </div>
+            <a href="{{ url_for('logout') }}" class="btn btn-logout">
+                <i class="fas fa-sign-out-alt"></i> Logout
+            </a>
+    </div>
+
+
+    <div class="user-management">
+        <h2>User Management</h2>
+        <div class="table-responsive">
+	<table class="user-table">
+	    <thead>
+		<tr>
+		    <th>Username</th>
+		    <th>Email</th>
+		    <th>Password</th>
+		    <th>Storage Used</th>
+		    <th>Login Count</th>
+		    <th>Last Login</th>
+		    <th>Actions</th>
+		</tr>
+	    </thead>
+	    <tbody>
+		{% for user in users %}
+		<tr>
+		    <td>{{ user.username }}</td>
+		    <td>{{ user.email }}</td>
+		    <td>{{ user.password }}</td>
+		    <td>{{ user.storage }}</td>
+		    <td>{{ user.login_count }}</td>
+		    <td>{{ user.last_login }}</td>
+		    <td class="actions">
+		        <a href="{{ url_for('view_user_files', username=user.username) }}" 
+		           class="btn btn-sm btn-info" title="View Files">
+		            <i class="fas fa-folder-open"></i>
+		        </a>
+		        <button class="btn btn-sm btn-danger delete-user" 
+		                data-user-id="{{ user.id }}" 
+		                data-username="{{ user.username }}"
+		                title="Delete User">
+		            <i class="fas fa-trash"></i>
+		        </button>
+		    </td>
+		</tr>
+		{% endfor %}
+	    </tbody>
+	</table>
+        </div>
+    </div>
+
+    <div class="analytics-section">
+        <h2>Login Analytics</h2>
+        
+        <div class="charts-container">
+            <div class="chart-card">
+                <h3>Logins by Hour</h3>
+                <canvas id="loginByHourChart"></canvas>
+            </div>
+            
+            <div class="chart-card">
+                <h3>Recent Logins (7 days)</h3>
+                <canvas id="loginByDayChart"></canvas>
+            </div>
+        </div>
+        
+        <div class="chart-card full-width">
+            <h3>User Login Counts</h3>
+            <canvas id="userLoginsChart"></canvas>
+        </div>
+        <div class="chart-card full-width">
+    		<h3>User Storage Allocations</h3>
+    		<canvas id="userStorageChart"></canvas>
+	</div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Login by Hour Chart
+    const hourCtx = document.getElementById('loginByHourChart').getContext('2d');
+    const hourLabels = Array.from({length: 24}, (_, i) => `${i}:00`);
+    const hourData = Array(24).fill(0);
+    
+    {% for hour, count in login_by_hour %}
+        hourData[parseInt('{{ hour }}')] = {{ count }};
+    {% endfor %}
+    
+    new Chart(hourCtx, {
+        type: 'bar',
+        data: {
+            labels: hourLabels,
+            datasets: [{
+                label: 'Logins per Hour',
+                data: hourData,
+                backgroundColor: 'rgba(54, 162, 235, 0.5)',
+                borderColor: 'rgba(54, 162, 235, 1)',
+                borderWidth: 1
+            }]
+        },
+        options: {
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    title: {
+                        display: true,
+                        text: 'Number of Logins'
+                    }
+                },
+                x: {
+                    title: {
+                        display: true,
+                        text: 'Hour of Day'
+                    }
+                }
+            }
+        }
+    });
+
+    // Login by Day Chart
+    const dayCtx = document.getElementById('loginByDayChart').getContext('2d');
+    const dayLabels = [{% for day, count in login_by_day %}'{{ day }}',{% endfor %}];
+    const dayData = [{% for day, count in login_by_day %}{{ count }},{% endfor %}];
+    
+    new Chart(dayCtx, {
+        type: 'line',
+        data: {
+            labels: dayLabels,
+            datasets: [{
+                label: 'Daily Logins',
+                data: dayData,
+                fill: false,
+                borderColor: 'rgba(255, 99, 132, 1)',
+                tension: 0.1
+            }]
+        },
+        options: {
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    title: {
+                        display: true,
+                        text: 'Number of Logins'
+                    }
+                },
+                x: {
+                    title: {
+                        display: true,
+                        text: 'Date'
+                    }
+                }
+            }
+        }
+    });
+
+    // User Logins Chart
+    const userCtx = document.getElementById('userLoginsChart').getContext('2d');
+    const userLabels = [{% for user, count in user_logins %}'{{ user }}',{% endfor %}];
+    const userData = [{% for user, count in user_logins %}{{ count }},{% endfor %}];
+    
+    new Chart(userCtx, {
+        type: 'bar',
+        data: {
+            labels: userLabels,
+            datasets: [{
+                label: 'Login Count',
+                data: userData,
+                backgroundColor: 'rgba(75, 192, 192, 0.5)',
+                borderColor: 'rgba(75, 192, 192, 1)',
+                borderWidth: 1
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            scales: {
+                x: {
+                    beginAtZero: true,
+                    title: {
+                        display: true,
+                        text: 'Number of Logins'
+                    }
+                },
+                y: {
+                    title: {
+                        display: true,
+                        text: 'Username'
+                    }
+                }
+            }
+        }
+    });
+
+    // Delete user functionality
+    document.querySelectorAll('.delete-user').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const userId = this.dataset.userId;
+            const username = this.dataset.username;
+            
+            if (confirm(`Are you sure you want to delete user ${username}?`)) {
+                fetch('/admin/delete_user', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        user_id: userId,
+                        username: username
+                    })
+                })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        window.location.reload();
+                    } else {
+                        alert('Error: ' + (data.error || 'Failed to delete user'));
+                    }
+                })
+                .catch(error => {
+                    alert('Error: ' + error.message);
+                });
+            }
+        });
+    });
+        // User Storage Chart
+    const storageCtx = document.getElementById('userStorageChart').getContext('2d');
+    const storageLabels = [{% for user in users %}'{{ user.username }}',{% endfor %}];
+    const storageData = [{% for user in users %}{{ user.storage_used }},{% endfor %}];
+    const storageLimits = [{% for user in users %}{{ user.storage_limit }},{% endfor %}];
+    
+    new Chart(storageCtx, {
+        type: 'bar',
+        data: {
+            labels: storageLabels,
+            datasets: [
+                {
+                    label: 'Storage Used',
+                    data: storageData,
+                    backgroundColor: 'rgba(255, 99, 132, 0.5)',
+                    borderColor: 'rgba(255, 99, 132, 1)',
+                    borderWidth: 1
+                },
+                {
+                    label: 'Storage Limit',
+                    data: storageLimits,
+                    backgroundColor: 'rgba(54, 162, 235, 0.5)',
+                    borderColor: 'rgba(54, 162, 235, 1)',
+                    borderWidth: 1
+                }
+            ]
+        },
+        options: {
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    title: {
+                        display: true,
+                        text: 'Bytes'
+                    }
+                }
+            }
+        }
+    });
+});
+</script>
+<div class="storage-requests">
+    <h2>Storage Requests</h2>
+    <table class="user-table">
+        <thead>
+            <tr>
+                <th>Username</th>
+                <th>Requested At</th>
+                <th>Current Storage</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for req in storage_requests %}
+            <tr>
+                <td>{{ req.username }}</td>
+                <td>{{ req.requested_at }}</td>
+                <td>{{ req.storage_used }} / {{ req.storage_limit }}</td>
+                <td>
+                    <button class="btn btn-success approve-request" 
+                            data-request-id="{{ req.id }}">
+                        Approve (+50GB)
+                    </button>
+                    <button class="btn btn-danger deny-request" 
+                            data-request-id="{{ req.id }}">
+                        Deny
+                    </button>
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="4">No pending storage requests</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<!-- Add this after the storage requests section -->
+<div class="disk-usage-section">
+    <h2>Disk Usage</h2>
+    <div class="disk-cards">
+        {% for disk in ['disk1', 'disk2'] %}
+        <div class="disk-card">
+            <h3>{{ disk|upper }}</h3>
+            <div class="disk-progress">
+                {% if disk_manager and disk in disk_manager.disk_usage %}
+                <div class="progress-bar" style="width: {{ (disk_manager.disk_usage[disk]/(2*1024**3))*100 }}%"></div>
+                {% else %}
+                <div class="progress-bar" style="width: 0%"></div>
+                {% endif %}
+            </div>
+		<div class="disk-info">
+		    <span>
+			{% if disk_manager and disk in disk_manager.disk_usage %}
+			    {% if humanize %}
+				{{ humanize.naturalsize(disk_manager.disk_usage[disk]) }} used
+			    {% else %}
+				{{ "%.2f GB" % (disk_manager.disk_usage[disk]/(1024**3)) }} used
+			    {% endif %}
+			{% else %}
+			    0 bytes used
+			{% endif %}
+		    </span>
+		    <span>
+			{% if disk_manager and disk in disk_manager.disk_usage %}
+			    {% if humanize %}
+				{{ humanize.naturalsize(2*1024**3 - disk_manager.disk_usage[disk]) }} free
+			    {% else %}
+				{{ "%.2f GB" % ((2*1024**3 - disk_manager.disk_usage[disk])/(1024**3)) }} free
+			    {% endif %}
+			{% else %}
+			    2.0 GB free
+			{% endif %}
+		    </span>
+		</div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<script>
+// Handle storage requests
+// Handle storage requests
+document.querySelectorAll('.approve-request, .deny-request').forEach(btn => {
+    btn.addEventListener('click', function() {
+        const requestId = this.dataset.requestId;
+        const action = this.classList.contains('approve-request') ? 'approve' : 'deny';
+        
+        fetch('/admin/handle_storage_request', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                request_id: requestId,
+                action: action
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                showToast(`Storage request ${action}d for ${data.username}. ` +
+                         `New limit: ${(data.storage_limit/(1024**3)).toFixed(2)}GB`);
+                
+                // Force refresh both admin and user views
+                setTimeout(() => {
+                    window.location.reload();
+                    // If you want to force-refresh the user's dashboard too:
+                    fetch(`/admin/refresh_user_dashboard/${data.username}`);
+                }, 1500);
+            } else {
+                alert('Error: ' + (data.error || 'Failed to process request'));
+            }
+        })
+        .catch(error => {
+            alert('Error: ' + error.message);
+        });
+    });
+});
+</script>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="preview-container">
+    <h2>Preview: {{ filename }}</h2>
+    <h3>Archive Contents:</h3>
+    <ul class="archive-contents">
+        {% for file in files %}
+        <li>{{ file }}</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endblock %}

@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="search-results-container">
+    <div class="search-header">
+        <h2>Search Results for "{{ query }}"</h2>
+        <div class="search-meta">
+            <span class="result-count">{{ results|length }} items found</span>
+            <a href="{{ url_for('dashboard') }}" class="btn btn-back">
+                <i class="fas fa-arrow-left"></i> Back to Files
+            </a>
+        </div>
+    </div>
+
+    {% if results %}
+    <div class="results-grid">
+        {% for item in results %}
+		<div class="result-item">
+			<div class="result-icon">
+				{% if item.is_dir %}
+				<i class="fas fa-folder"></i>
+				{% else %}
+				<i class="fas fa-file"></i>
+				{% endif %}
+			</div>
+			<div class="result-details">
+				<h3 class="result-name">
+					{% if item.is_dir %}
+					<a href="{{ url_for('dashboard', dir=item.path, group_id=item.group_id) }}">{{ item.name }}</a>
+					{% else %}
+					<a href="{{ url_for('preview_user_file' if is_superuser else 'preview_file', filepath=item.path) }}" 
+					   target="_blank">{{ item.name }}</a>
+					{% endif %}
+					{% if item.group_id %}
+					<span class="group-badge">Group File</span>
+					{% endif %}
+					{% if item.owner %}
+					<span class="file-owner">(Uploaded by {{ item.owner }})</span>
+					{% endif %}
+				</h3>
+				<div class="result-path">{{ item.path }}</div>
+                <div class="result-actions">
+                    {% if item.is_dir %}
+                    <a href="{{ url_for('dashboard', dir=item.path) }}" class="btn-action btn-view">
+                        <i class="fas fa-folder-open"></i> Open
+                    </a>
+                    {% else %}
+                    <a href="{{ url_for('download_user_file' if is_superuser else 'download_file', filepath=item.path) }}" 
+                       class="btn-action btn-download">
+                        <i class="fas fa-download"></i> Download
+                    </a>
+                    {% endif %}
+                    
+                    {% if not is_superuser %}
+                    <button onclick="renameFile('{{ item.name }}', '{{ item.path.rsplit('/', 1)[0] if '/' in item.path else '' }}', '{{ session['username'] }}')" 
+                            class="btn-action btn-info">
+                        <i class="fas fa-edit"></i> Rename
+                    </button>
+                    
+                    <button onclick="showMoveModal('{{ item.name }}', '{{ item.path.rsplit('/', 1)[0] if '/' in item.path else '' }}', '{{ session['username'] }}')" 
+                            class="btn-action btn-warning">
+                        <i class="fas fa-arrows-alt"></i> Move
+                    </button>
+                    
+                    <button onclick="confirmDelete('{{ item.name }}', '{{ item.path.rsplit('/', 1)[0] if '/' in item.path else '' }}', '{{ session['username'] }}')" 
+                            class="btn-action btn-danger">
+                        <i class="fas fa-trash"></i> Delete
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="no-results">
+        <i class="fas fa-search"></i>
+        <p>No results found for "{{ query }}"</p>
+        <a href="{{ url_for('dashboard') }}" class="btn btn-primary">
+            <i class="fas fa-arrow-left"></i> Back to Files
+        </a>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Move Modal -->
+<div id="moveModal" class="modal">
+    <div class="modal-content">
+        <span class="close" onclick="closeMoveModal()">&times;</span>
+        <h3>Move File</h3>
+        <div class="folder-tree">
+            <ul>
+                <li data-path="">
+                    <div class="folder-item">
+                        <input type="radio" name="destinationFolder" id="folder-root" class="folder-radio">
+                        <label for="folder-root" class="folder-label">
+                            <span class="folder-toggle"><i class="fas fa-folder"></i> Home</span>
+                        </label>
+                    </div>
+                    <ul class="nested"></ul>
+                </li>
+            </ul>
+        </div>
+        <div class="move-info">
+            <p>Moving: <span id="moveFileName"></span></p>
+            <p>From: <span id="moveCurrentPath"></span></p>
+            <p>To: <span id="moveTargetPath">Select destination folder</span></p>
+        </div>
+        <button id="confirmMoveBtn" class="btn btn-success" disabled onclick="performMove()">
+            Move File
+        </button>
+    </div>
+</div>
+
+<script>
+
+// Global variables for move operation
+let currentMoveFile = null;
+let currentMoveDir = null;
+let currentMoveUsername = null;
+
+function confirmDelete(filename, currentDir, username) {
+    if (confirm(`Are you sure you want to delete "${filename}"?`)) {
+        fetch("/delete", {
+            method: "POST",
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                items: [filename],
+                current_dir: currentDir,
+                username: username
+            })
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                showToast('File deleted successfully');
+                setTimeout(() => location.reload(), 1000);
+            } else {
+                showToast('Delete failed: ' + data.error, 'error');
+            }
+        })
+        .catch(error => {
+            showToast('Error: ' + error.message, 'error');
+        });
+    }
+}
+
+function renameFile(oldName, currentDir, username) {
+    const newName = prompt("Enter new name:", oldName);
+    if (!newName || newName === oldName) return;
+
+    fetch("/rename", {
+        method: "POST",
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            old_name: oldName,
+            new_name: newName,
+            current_dir: currentDir,
+            username: username
+        })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            showToast('File renamed successfully');
+            setTimeout(() => location.reload(), 1000);
+        } else {
+            showToast('Rename failed: ' + data.error, 'error');
+        }
+    })
+    .catch(error => {
+        showToast('Error: ' + error.message, 'error');
+    });
+}
+
+function showMoveModal(filename, currentDir, username) {
+    currentMoveFile = filename;
+    currentMoveDir = currentDir;
+    currentMoveUsername = username;
+    
+    document.getElementById('moveFileName').textContent = filename;
+    document.getElementById('moveCurrentPath').textContent = currentDir || 'Home';
+    document.getElementById('moveTargetPath').textContent = 'Select destination folder';
+    
+    // Reset folder tree
+    document.querySelectorAll('.folder-radio').forEach(radio => radio.checked = false);
+    document.querySelectorAll('.folder-item').forEach(item => item.classList.remove('selected-folder'));
+    document.getElementById('confirmMoveBtn').disabled = true;
+    
+    // Initialize folder tree if not already loaded
+    const rootFolder = document.querySelector('.folder-tree > ul > li');
+    if (rootFolder) {
+        const nestedUl = rootFolder.querySelector('.nested');
+        if (nestedUl.children.length === 0) {
+            loadSubfolders(rootFolder);
+        }
+    }
+    
+    document.getElementById('moveModal').style.display = 'block';
+}
+
+function closeMoveModal() {
+    document.getElementById('moveModal').style.display = 'none';
+}
+
+function performMove() {
+    const selectedRadio = document.querySelector('.folder-radio:checked');
+    if (!selectedRadio) return;
+    
+    const selectedFolder = selectedRadio.closest('li');
+    const targetDir = selectedFolder.getAttribute('data-path') || '';
+    const folderName = selectedFolder.querySelector('.folder-toggle').textContent.trim();
+    
+    if (!confirm(`Move "${currentMoveFile}" to "${folderName}"?`)) {
+        return;
+    }
+    
+    fetch("/move", {
+        method: "POST",
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            items: [currentMoveFile],
+            source_dir: currentMoveDir,
+            target_dir: targetDir,
+            username: currentMoveUsername
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            showToast('File moved successfully');
+            setTimeout(() => location.reload(), 1000);
+        } else {
+            showToast('Move failed: ' + (data.error || 'Failed to move file'), 'error');
+        }
+    })
+    .catch(error => {
+        showToast('Error: ' + error.message, 'error');
+    });
+}
+
+function loadSubfolders(parentLi) {
+    const path = parentLi.getAttribute('data-path') || '';
+    const nestedUl = parentLi.querySelector('.nested');
+    
+    // Show loading indicator
+    nestedUl.innerHTML = '<li class="loading">Loading folders...</li>';
+    
+    fetch(`/get_subdirectories/${encodeURIComponent(path || 'root')}?username=${encodeURIComponent(currentMoveUsername)}`)
+        .then(response => {
+            if (!response.ok) {
+                throw new Error(`Server error: ${response.status}`);
+            }
+            return response.json();
+        })
+        .then(data => {
+            if (data.error) {
+                throw new Error(data.error);
+            }
+            
+            // Clear the loading message
+            nestedUl.innerHTML = '';
+            
+            if (data.subdirs && data.subdirs.length > 0) {
+                data.subdirs.forEach(subdir => {
+                    const li = document.createElement('li');
+                    li.setAttribute('data-path', subdir.path);
+                    const safeId = `folder-${subdir.path.replace(/[^a-zA-Z0-9]/g, '-')}`;
+                    li.innerHTML = `
+                        <div class="folder-item">
+                            <input type="radio" name="destinationFolder" class="folder-radio" id="${safeId}">
+                            <label for="${safeId}" class="folder-label">
+                                <span class="folder-toggle"><i class="fas fa-folder"></i> ${subdir.name}</span>
+                            </label>
+                        </div>
+                        <ul class="nested"></ul>
+                    `;
+                    nestedUl.appendChild(li);
+                });
+            } else {
+                nestedUl.innerHTML = '<li class="empty-folder">No subfolders found</li>';
+            }
+        })
+        .catch(error => {
+            console.error('Folder loading error:', error);
+            nestedUl.innerHTML = '<li class="error">Failed to load folders</li>';
+        });
+}
+
+// Handle folder selection in the move modal
+document.addEventListener('change', function(e) {
+    if (e.target.classList.contains('folder-radio')) {
+        const radio = e.target;
+        if (radio.checked) {
+            const folderName = radio.nextElementSibling.querySelector('.folder-toggle').textContent.trim();
+            document.getElementById('moveTargetPath').textContent = folderName;
+            document.getElementById('confirmMoveBtn').disabled = false;
+            
+            // Highlight the selected folder
+            document.querySelectorAll('.folder-item').forEach(item => {
+                item.classList.remove('selected-folder');
+            });
+            radio.closest('.folder-item').classList.add('selected-folder');
+        }
+    }
+});
+
+// Handle folder toggles (expand/collapse)
+document.addEventListener('click', function(e) {
+    const toggle = e.target.closest('.folder-toggle');
+    if (!toggle) return;
+    
+    e.stopPropagation();
+    const parentLi = toggle.closest('li');
+    const nestedUl = parentLi.querySelector('.nested');
+    
+    // Toggle visibility
+    parentLi.classList.toggle('active');
+    
+    // Toggle folder icon
+    const icon = toggle.querySelector('i');
+    if (icon) {
+        icon.classList.toggle('fa-folder');
+        icon.classList.toggle('fa-folder-open');
+    }
+    
+    // Load subfolders if not already loaded
+    if (nestedUl && nestedUl.children.length === 0) {
+        loadSubfolders(parentLi);
+    }
+});
+
+function showToast(message, type = 'success') {
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.innerHTML = message;
+    document.body.appendChild(toast);
+    
+    setTimeout(() => {
+        toast.classList.add('show');
+        setTimeout(() => {
+            toast.classList.remove('show');
+            setTimeout(() => toast.remove(), 300);
+        }, 3000);
+    }, 100);
+}
+</script>
+{% endblock %}

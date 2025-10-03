@@ -1,0 +1,1248 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="dashboard">
+	<!-- The welcome message -->
+	<header class="dashboard-header">
+	    {% if is_superuser_view %}
+	    <div class="superuser-view-notice">
+		<h1>Viewing files of: {{ username }}</h1>
+		<a href="{{ url_for('admin_dashboard') }}" class="btn btn-warning">
+		    <i class="fas fa-arrow-left"></i> Back to Admin Dashboard
+		</a>
+	    </div>
+	    {% else %}
+	    <h1>Welcome, {{ username }}!</h1>
+	    {% endif %}
+        
+	<div class="storage-info">
+	    Storage: <span id="storage-display">{{ total_size }} / {{ storage_limit }}</span>
+	    {% if not is_superuser_view %}
+	    <button id="requestStorageBtn" class="btn btn-warning" style="display: inline-block !important;">
+		<i class="fas fa-plus"></i> Request More Storage (+50GB)
+	    </button>
+	    {% endif %}
+	</div>
+
+	<script>
+	// Function to update storage display
+	function updateStorageDisplay() {
+	    fetch('/get_storage_info')
+	    .then(response => response.json())
+	    .then(data => {
+		const usedGB = (data.storage_used / (1024**3)).toFixed(2);
+		const limitGB = (data.storage_limit / (1024**3)).toFixed(2);
+		document.getElementById('storage-display').textContent = 
+		    `${usedGB} GB / ${limitGB} GB`;
+		
+		// If the limit changed significantly, refresh the page
+		if (Math.abs(data.storage_limit - {{ storage_limit_num }}) > (10 * 1024**3)) {
+		    window.location.reload();
+		}
+		        // Check for pending requests
+		fetch('/check_pending_request')
+		.then(response => response.json())
+		.then(requestData => {
+		    const requestBtn = document.getElementById('requestStorageBtn');
+		    if (requestBtn && requestData.pending) {
+		        requestBtn.disabled = true;
+		        requestBtn.innerHTML = '<i class="fas fa-clock"></i> Request Pending';
+		    }
+		});
+	    })
+	    .catch(error => {
+		console.error('Error updating storage display:', error);
+	    });
+	}
+
+	// Initialize on page load
+	document.addEventListener('DOMContentLoaded', function() {
+	    updateStorageDisplay();
+	    
+	// update the request button click handler:
+	document.getElementById('requestStorageBtn')?.addEventListener('click', async function() {
+	    try {
+		// First check if there's a pending request
+		const checkResponse = await fetch('/request_storage', {
+		    method: 'POST',
+		    headers: {'Content-Type': 'application/json'},
+		    body: JSON.stringify({check_only: true})
+		});
+		const checkData = await checkResponse.json();
+		
+		if (checkData.pending) {
+		    showToast('You already have a pending storage request', 'info');
+		    this.disabled = true;
+		    this.innerHTML = '<i class="fas fa-clock"></i> Request Pending';
+		    return;
+		}
+
+		if (confirm('Request additional 50GB storage from admin?')) {
+		    const response = await fetch('/request_storage', {
+		        method: 'POST',
+		        headers: {'Content-Type': 'application/json'},
+		        body: JSON.stringify({requested_amount: 50 * 1024**3})
+		    });
+		    const data = await response.json();
+		    
+		    if (response.ok) {
+		        showToast(data.message || 'Storage request submitted!');
+		        this.disabled = true;
+		        this.innerHTML = '<i class="fas fa-clock"></i> Request Pending';
+		    } else {
+		        throw new Error(data.error || 'Request failed');
+		    }
+		}
+	    } catch (error) {
+		showToast('Error: ' + error.message, 'error');
+	    }
+	});
+
+	    // Set up periodic refresh
+	    setInterval(updateStorageDisplay, 30000);
+	    document.addEventListener('visibilitychange', () => {
+		if (!document.hidden) updateStorageDisplay();
+	    });
+	});
+
+	function showToast(message, type = 'success') {
+	    const toast = document.createElement('div');
+	    toast.className = `toast toast-${type}`;
+	    toast.textContent = message;
+	    document.body.appendChild(toast);
+	    
+	    setTimeout(() => {
+		toast.classList.add('show');
+		setTimeout(() => {
+		    toast.classList.remove('show');
+		    setTimeout(() => toast.remove(), 300);
+		}, 3000);
+	    }, 100);
+	}
+	</script>
+	</div>
+        <a href="{{ url_for('logout') }}" class="btn btn-logout">Logout</a>
+    </header>
+
+    <div class="file-manager">
+        {% if not is_superuser_view %}
+        <div class="file-actions">
+		<button id="uploadBtn" class="btn btn-primary">
+		    <i class="fas fa-upload"></i> Upload Files
+		</button>
+		<input type="file" id="fileInput" multiple style="display: none;">
+            
+            <button id="createFolderBtn" class="btn btn-secondary">
+                <i class="fas fa-folder-plus"></i> Create Folder
+            </button>
+            
+            <div class="action-buttons">
+                <button id="downloadBtn" class="btn btn-success" disabled>
+                    <i class="fas fa-download"></i> Download
+                </button>
+                <button id="deleteBtn" class="btn btn-danger" disabled>
+                    <i class="fas fa-trash"></i> Delete
+                </button>
+                <button id="moveBtn" class="btn btn-warning" disabled>
+                    <i class="fas fa-arrows-alt"></i> Move
+                </button>
+                <button id="renameBtn" class="btn btn-info" disabled>
+                    <i class="fas fa-edit"></i> Rename
+                </button>
+            </div>
+        </div>
+        {% else %}
+        <!-- Superuser file actions -->
+        <div class="file-actions">
+            <div class="action-buttons" style="margin-left: auto;">
+                <button id="downloadBtn" class="btn btn-success" disabled>
+                    <i class="fas fa-download"></i> Download
+                </button>
+            </div>
+        </div>
+        {% endif %}
+
+        <div class="breadcrumb" data-current-dir="{{ current_dir }}">
+            <a href="{{ url_for('dashboard') }}">Home</a>
+            {% if current_dir %}
+                {% for part in current_dir.split('/') %}
+                    {% if part %}
+                        / <a href="{{ url_for('dashboard', dir='/'.join(current_dir.split('/')[:loop.index])) }}">{{ part }}</a>
+                    {% endif %}
+                {% endfor %}
+            {% endif %}
+        </div>
+        <div class="file-categories">
+    		<button class="category-btn active" data-category="all">All Files</button>
+    		<button class="category-btn" data-category="documents">Documents</button>
+    		<button class="category-btn" data-category="images">Images</button>
+    		<button class="category-btn" data-category="videos">Videos</button>
+    		<button class="category-btn" data-category="audio">Audio</button>
+    		<button class="category-btn" data-category="other">Other</button>
+	</div>
+
+        <div class="file-list-container">
+            <div class="file-list-header">
+                <div class="file-list-checkbox">
+                    <input type="checkbox" id="selectAll">
+                </div>
+                <div class="file-list-name">Name</div>
+                <div class="file-list-size">Size</div>
+                <div class="file-list-modified">Modified</div>
+                <div class="file-list-actions">Actions</div>
+            </div>
+
+            <div class="file-list">
+                {% if parent_dir is not none %}
+                <div class="file-list-item folder-item">
+                    <div class="file-list-checkbox"></div>
+                    <div class="file-list-name">
+                        <a href="{{ url_for('dashboard', dir=parent_dir) }}">
+                            <i class="fas fa-level-up-alt"></i> Parent Directory
+                        </a>
+                    </div>
+                    <div class="file-list-size">-</div>
+                    <div class="file-list-modified">-</div>
+                    <div class="file-list-actions"></div>
+                </div>
+                {% endif %}
+
+                {% for dir in dirs %}
+                <div class="file-list-item folder-item" data-name="{{ dir.name }}" data-type="folder">
+                    <div class="file-list-checkbox">
+                        <input type="checkbox" class="file-checkbox">
+                    </div>
+                    <div class="file-list-name">
+                        <a href="{{ url_for('dashboard', dir=dir.path) }}">
+                            <i class="fas fa-folder"></i> {{ dir.name }}
+                        </a>
+                    </div>
+                    <div class="file-list-size">-</div>
+                    <div class="file-list-modified">-</div>
+                    <div class="file-list-actions">
+                        {% if not is_superuser_view %}
+                        <button class="btn-action btn-preview" title="Preview" disabled>
+                            <i class="fas fa-eye"></i>
+                        </button>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+		{% for file in files %}
+		<div class="file-list-item file-item" data-name="{{ file.name }}" data-type="file" data-owner="{{ file.owner }}">
+		    <div class="file-list-checkbox">
+			<input type="checkbox" class="file-checkbox">
+		    </div>
+		    <div class="file-list-name">
+			<i class="fas fa-file"></i> {{ file.name }}
+			{% if file.owner %}
+			<span class="file-owner">(Uploaded by {{ file.owner }})</span>
+			{% endif %}
+		    </div>
+		    <div class="file-list-size">{{ file.size }}</div>
+		    <div class="file-list-modified">{{ file.modified }}</div>
+		    <div class="file-list-actions">
+			<a href="{% if is_superuser_view %}{{ url_for('download_user_file', filepath=(current_dir + '/' if current_dir else '') + file.name) }}{% else %}{{ url_for('download_file', filepath=(current_dir + '/' if current_dir else '') + file.name) }}{% endif %}" 
+			   class="btn-action btn-download" title="Download">
+			    <i class="fas fa-download"></i>
+			</a>
+			<a href="{% if is_superuser_view %}{{ url_for('preview_user_file', filepath=(current_dir + '/' if current_dir else '') + file.name) }}{% else %}{{ url_for('preview_file', filepath=(current_dir + '/' if current_dir else '') + file.name) }}{% endif %}" 
+			   class="btn-action btn-preview" title="Preview" target="_blank">
+			    <i class="fas fa-eye"></i>
+			</a>
+		    </div>
+		</div>
+		{% endfor %}
+            </div>
+        </div>
+    </div>
+
+    {% if not is_superuser_view %}
+
+<!-- Modal for folder creation -->
+<div id="folderModal" class="modal">
+    <div class="modal-content">
+        <span class="close">&times;</span>
+        <h2>Create New Folder</h2>
+        <form id="folderForm">
+            <div class="form-group">
+                <label for="folderName">Folder Name</label>
+                <input type="text" id="folderName" required 
+                       pattern="[^\\/:*?\"<>|]+" 
+                       title="Folder name cannot contain \ / : * ? &quot; < > |">
+                <small class="form-text">Cannot contain: \ / : * ? " < > |</small>
+            </div>
+            <div class="modal-actions">
+                <button type="submit" class="btn btn-primary">Create</button>
+                <button type="button" class="btn btn-secondary close-modal">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+
+<!-- Modal for moving files -->
+<div id="moveModal" class="modal">
+    <div class="modal-content">
+        <span class="close">&times;</span>
+        <h3>Select Destination Folder</h3>
+        
+        <div class="move-items-list">
+            <p>Moving items:</p>
+            <ul id="moveItemsList"></ul>
+        </div>
+        
+        <div class="folder-tree">
+            <ul>
+                <li data-path="">
+                    <div class="folder-item">
+                        <input type="radio" name="destinationFolder" id="folder-root" class="folder-radio">
+                        <label for="folder-root" class="folder-label">
+                            <span class="folder-toggle"><i class="fas fa-folder"></i> Home</span>
+                        </label>
+                    </div>
+                    <ul class="nested"></ul>
+                </li>
+            </ul>
+        </div>
+        
+        <div class="move-info">
+            <p>From: <span id="moveSourcePath"></span></p>
+            <p>To: <span id="moveTargetPath">Select destination folder</span></p>
+        </div>
+        
+        <button id="confirmMoveBtn" class="btn btn-success" disabled>Move Items</button>
+    </div>
+</div>
+
+    <!-- Modal for renaming -->
+    <div id="renameModal" class="modal">
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2>Rename</h2>
+            <form id="renameForm">
+                <div class="form-group">
+                    <label for="newName">New Name</label>
+                    <input type="text" id="newName" required>
+                </div>
+                <button type="submit" class="btn btn-primary">Rename</button>
+            </form>
+        </div>
+    </div>
+
+
+<!-- Modal for upload progress -->
+<div id="uploadModal" class="modal">
+    <div class="modal-content">
+        <span class="close">&times;</span>
+        <h2>Uploading Files</h2>
+        <div id="uploadProgressContainer">
+            <!-- Progress bars will be added here dynamically -->
+        </div>
+        <div class="modal-actions">
+            <button id="cancelUploadBtn" class="btn btn-danger">Cancel Upload</button>
+        </div>
+    </div>
+</div>
+    {% endif %}
+</div>
+
+<div class="group-management">
+    <h2>Group Management</h2>
+    
+    <div class="group-actions">
+        <button id="createGroupBtn" class="btn btn-primary">
+            <i class="fas fa-users"></i> Create Group
+        </button>
+        
+        <button id="inviteToGroupBtn" class="btn btn-secondary" disabled>
+            <i class="fas fa-user-plus"></i> Invite to Group
+        </button>
+        
+        <button id="leaveGroupBtn" class="btn btn-danger" disabled>
+            <i class="fas fa-sign-out-alt"></i> Leave Group
+        </button>
+    </div>
+    
+    <div class="group-list">
+        <h3>Your Groups</h3>
+        <ul id="userGroupsList"></ul>
+    </div>
+    
+    <div class="invitations-list">
+        <h3>Pending Invitations</h3>
+        <ul id="pendingInvitationsList"></ul>
+    </div>
+</div>
+
+<!-- Add this modal for group creation -->
+<div id="createGroupModal" class="modal">
+    <div class="modal-content">
+        <span class="close">&times;</span>
+        <h2>Create New Group</h2>
+        <form id="createGroupForm">
+            <div class="form-group">
+                <label for="groupName">Group Name</label>
+                <input type="text" id="groupName" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Create</button>
+        </form>
+    </div>
+</div>
+
+<!-- Add this modal for group invitations -->
+<div id="inviteToGroupModal" class="modal">
+    <div class="modal-content">
+        <span class="close">&times;</span>
+        <h2>Invite to Group</h2>
+        <form id="inviteToGroupForm">
+            <div class="form-group">
+                <label for="inviteeUsername">Username</label>
+                <input type="text" id="inviteeUsername" required>
+            </div>
+            <input type="hidden" id="selectedGroupId">
+            <button type="submit" class="btn btn-primary">Send Invitation</button>
+        </form>
+    </div>
+</div>
+
+<script>
+// Group management JavaScript
+// Update the group management JavaScript in dashboard.html
+document.addEventListener('DOMContentLoaded', function() {
+    // Load user groups
+    loadUserGroups();
+    
+    // Load pending invitations
+    loadPendingInvitations();
+    
+    // Create group button
+    document.getElementById('createGroupBtn').addEventListener('click', function() {
+        document.getElementById('groupName').value = '';
+        document.getElementById('createGroupModal').style.display = 'block';
+    });
+    
+    // Invite to group button
+    document.getElementById('inviteToGroupBtn').addEventListener('click', function() {
+        const selectedGroup = document.querySelector('.group-item.selected');
+        if (!selectedGroup) return;
+        
+        document.getElementById('inviteeUsername').value = '';
+        document.getElementById('selectedGroupId').value = selectedGroup.dataset.groupId;
+        document.getElementById('inviteToGroupModal').style.display = 'block';
+    });
+    
+    // Leave group button
+    document.getElementById('leaveGroupBtn').addEventListener('click', function() {
+        const selectedGroup = document.querySelector('.group-item.selected');
+        if (!selectedGroup) return;
+        
+        if (confirm(`Are you sure you want to leave the group "${selectedGroup.dataset.groupName}"?`)) {
+            fetch('/leave_group', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    group_id: selectedGroup.dataset.groupId
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    showToast('Left group successfully');
+                    loadUserGroups();
+                } else {
+                    showToast('Error: ' + (data.error || 'Failed to leave group'), 'error');
+                }
+            })
+            .catch(error => {
+                showToast('Error: ' + error.message, 'error');
+            });
+        }
+    });
+    
+    // Create group form
+    document.getElementById('createGroupForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const groupName = document.getElementById('groupName').value.trim();
+        
+        if (!groupName) {
+            showToast('Group name is required', 'error');
+            return;
+        }
+        
+        fetch('/create_group', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                name: groupName
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                showToast(`Group "${data.group.name}" created successfully`);
+                document.getElementById('createGroupModal').style.display = 'none';
+                loadUserGroups();
+            } else {
+                showToast('Error: ' + (data.error || 'Failed to create group'), 'error');
+            }
+        })
+        .catch(error => {
+            showToast('Error: ' + error.message, 'error');
+        });
+    });
+    
+    // Invite to group form
+    document.getElementById('inviteToGroupForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const username = document.getElementById('inviteeUsername').value.trim();
+        const groupId = document.getElementById('selectedGroupId').value;
+        
+        if (!username || !groupId) {
+            showToast('Username and group are required', 'error');
+            return;
+        }
+        
+        fetch('/invite_to_group', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                username: username,
+                group_id: groupId
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                showToast(`Invitation sent to ${username}`);
+                document.getElementById('inviteToGroupModal').style.display = 'none';
+            } else {
+                showToast('Error: ' + (data.error || 'Failed to send invitation'), 'error');
+            }
+        })
+        .catch(error => {
+            showToast('Error: ' + error.message, 'error');
+        });
+    });
+});
+
+function loadUserGroups() {
+    fetch('/get_user_groups')
+    .then(response => response.json())
+    .then(data => {
+        const groupsList = document.getElementById('userGroupsList');
+        groupsList.innerHTML = '';
+        
+        if (data.groups && data.groups.length > 0) {
+            data.groups.forEach(group => {
+                const li = document.createElement('li');
+                li.className = 'group-item';
+                li.dataset.groupId = group.id;
+                li.dataset.groupName = group.name;
+                li.innerHTML = `
+                    <span class="group-name">${group.name}</span>
+                    <span class="group-creator">(Created by ${group.creator})</span>
+                    <button class="btn btn-sm btn-info view-members" 
+                            data-group-id="${group.id}">
+                        <i class="fas fa-users"></i> Members
+                    </button>
+                `;
+                groupsList.appendChild(li);
+                
+                // Add click handler to select group
+                li.addEventListener('click', function(e) {
+                    if (e.target.tagName === 'BUTTON') return;
+                    
+                    document.querySelectorAll('.group-item').forEach(item => {
+                        item.classList.remove('selected');
+                    });
+                    this.classList.add('selected');
+                    
+                    // Enable group action buttons
+                    document.getElementById('inviteToGroupBtn').disabled = false;
+                    document.getElementById('leaveGroupBtn').disabled = false;
+                    
+                    // Load group files
+                    loadGroupFiles(group.id);
+                });
+                
+                // Add click handler for view members button
+                li.querySelector('.view-members').addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    const groupId = this.dataset.groupId;
+                    viewGroupMembers(groupId);
+                });
+            });
+        } else {
+            groupsList.innerHTML = '<li class="no-groups">You are not in any groups</li>';
+        }
+    })
+    .catch(error => {
+        console.error('Error loading groups:', error);
+    });
+}
+
+function loadPendingInvitations() {
+    fetch('/get_pending_invitations')
+    .then(response => response.json())
+    .then(data => {
+        const invitationsList = document.getElementById('pendingInvitationsList');
+        invitationsList.innerHTML = '';
+        
+        if (data.invitations && data.invitations.length > 0) {
+            data.invitations.forEach(invite => {
+                const li = document.createElement('li');
+                li.className = 'invitation-item';
+                li.dataset.invitationId = invite.id;
+                li.innerHTML = `
+                    <span class="invitation-details">
+                        Invitation to join <strong>${invite.group_name}</strong> 
+                        from <strong>${invite.inviter}</strong>
+                    </span>
+                    <div class="invitation-actions">
+                        <button class="btn btn-sm btn-success accept-invite">
+                            <i class="fas fa-check"></i> Accept
+                        </button>
+                        <button class="btn btn-sm btn-danger decline-invite">
+                            <i class="fas fa-times"></i> Decline
+                        </button>
+                    </div>
+                `;
+                invitationsList.appendChild(li);
+                
+                // Add click handlers for accept/decline
+                li.querySelector('.accept-invite').addEventListener('click', function() {
+                    handleInvitation(invite.id, 'accept');
+                });
+                
+                li.querySelector('.decline-invite').addEventListener('click', function() {
+                    handleInvitation(invite.id, 'decline');
+                });
+            });
+        } else {
+            invitationsList.innerHTML = '<li class="no-invitations">No pending invitations</li>';
+        }
+    })
+    .catch(error => {
+        console.error('Error loading invitations:', error);
+    });
+}
+
+function handleInvitation(invitationId, action) {
+    fetch('/handle_invitation', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            invitation_id: invitationId,
+            action: action
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            showToast(`Invitation ${action}ed`);
+            loadPendingInvitations();
+            loadUserGroups();
+        } else {
+            showToast('Error: ' + (data.error || `Failed to ${action} invitation`), 'error');
+        }
+    })
+    .catch(error => {
+        showToast('Error: ' + error.message, 'error');
+    });
+}
+
+function viewGroupMembers(groupId) {
+    fetch(`/get_group_members/${groupId}`)
+    .then(response => response.json())
+    .then(data => {
+        if (data.members) {
+            let membersHtml = '<h4>Group Members</h4><ul>';
+            data.members.forEach(member => {
+                membersHtml += `<li>${member.username} (${member.email})</li>`;
+            });
+            membersHtml += '</ul>';
+            
+            // Show in a modal or alert
+            alert(membersHtml);
+        } else {
+            showToast('Error: ' + (data.error || 'Failed to load members'), 'error');
+        }
+    })
+    .catch(error => {
+        showToast('Error: ' + error.message, 'error');
+    });
+}
+
+function loadGroupFiles(groupId) {
+    // Get the current directory from the breadcrumb
+    const currentDir = document.querySelector('.breadcrumb').dataset.currentDir || '';
+    
+    // Show loading indicator
+    const fileList = document.querySelector('.file-list');
+    fileList.innerHTML = '<div class="loading">Loading group files...</div>';
+    
+    // Fetch group files from the server
+    fetch(`/group/${groupId}/files?dir=${encodeURIComponent(currentDir)}`)
+        .then(response => response.json())
+        .then(data => {
+            // Clear existing files (except parent directory if present)
+            fileList.innerHTML = '';
+            
+            // Add parent directory link if not at root
+            if (currentDir) {
+                const parentDir = currentDir.split('/').slice(0, -1).join('/');
+                const parentItem = document.createElement('div');
+                parentItem.className = 'file-list-item folder-item';
+                parentItem.innerHTML = `
+                    <div class="file-list-checkbox"></div>
+                    <div class="file-list-name">
+                        <a href="#" data-group="${groupId}" data-dir="${parentDir}">
+                            <i class="fas fa-level-up-alt"></i> Parent Directory
+                        </a>
+                    </div>
+                    <div class="file-list-size">-</div>
+                    <div class="file-list-modified">-</div>
+                    <div class="file-list-actions"></div>
+                `;
+                fileList.appendChild(parentItem);
+                
+                // Add click handler for parent directory
+                parentItem.querySelector('a').addEventListener('click', function(e) {
+                    e.preventDefault();
+                    navigateToGroupDirectory(groupId, parentDir);
+                });
+            }
+            
+            // Add directories first
+            data.dirs.forEach(dir => {
+                const dirItem = document.createElement('div');
+                dirItem.className = 'file-list-item folder-item';
+                dirItem.innerHTML = `
+                    <div class="file-list-checkbox">
+                        <input type="checkbox" class="file-checkbox">
+                    </div>
+                    <div class="file-list-name">
+                        <a href="#" data-group="${groupId}" data-dir="${dir.path}">
+                            <i class="fas fa-folder"></i> ${dir.name}
+                        </a>
+                    </div>
+                    <div class="file-list-size">-</div>
+                    <div class="file-list-modified">-</div>
+                    <div class="file-list-actions">
+                        <button class="btn-action btn-preview" title="Preview" disabled>
+                            <i class="fas fa-eye"></i>
+                        </button>
+                    </div>
+                `;
+                fileList.appendChild(dirItem);
+                
+                // Add click handler for directory navigation
+                dirItem.querySelector('a').addEventListener('click', function(e) {
+                    e.preventDefault();
+                    navigateToGroupDirectory(groupId, dir.path);
+                });
+            });
+            
+            // Then add files
+            data.files.forEach(file => {
+                const fileItem = document.createElement('div');
+                fileItem.className = 'file-list-item file-item';
+                fileItem.dataset.name = file.name;
+                fileItem.dataset.type = 'file';
+                fileItem.dataset.owner = file.owner || '';
+                fileItem.innerHTML = `
+                    <div class="file-list-checkbox">
+                        <input type="checkbox" class="file-checkbox">
+                    </div>
+                    <div class="file-list-name">
+                        <i class="fas fa-file"></i> ${file.name}
+                        ${file.owner ? `<span class="file-owner">(Uploaded by ${file.owner})</span>` : ''}
+                    </div>
+                    <div class="file-list-size">${file.size}</div>
+                    <div class="file-list-modified">${file.modified}</div>
+                    <div class="file-list-actions">
+                        <a href="/group/${groupId}/download/${encodeURIComponent(file.path)}" 
+                           class="btn-action btn-download" title="Download">
+                            <i class="fas fa-download"></i>
+                        </a>
+                        <a href="/group/${groupId}/preview/${encodeURIComponent(file.path)}" 
+                           class="btn-action btn-preview" title="Preview" target="_blank">
+                            <i class="fas fa-eye"></i>
+                        </a>
+                    </div>
+                `;
+                fileList.appendChild(fileItem);
+            });
+            
+            // Update the breadcrumb
+            updateGroupBreadcrumb(groupId, currentDir, data.group_name);
+            
+            // Initialize file selection handlers
+            initFileSelection();
+        })
+        .catch(error => {
+            console.error('Error loading group files:', error);
+            fileList.innerHTML = '<div class="error">Failed to load group files</div>';
+        });
+}
+
+function navigateToGroupDirectory(groupId, path) {
+    // Update the URL without reloading the page
+    history.pushState({}, '', `?group=${groupId}&dir=${encodeURIComponent(path)}`);
+    
+    // Reload the files for the new directory
+    loadGroupFiles(groupId);
+}
+
+function updateGroupBreadcrumb(groupId, currentDir, groupName) {
+    const breadcrumb = document.querySelector('.breadcrumb');
+    breadcrumb.innerHTML = '';
+    breadcrumb.dataset.currentDir = currentDir;
+    
+    // Add Home link
+    const homeLink = document.createElement('a');
+    homeLink.href = `?group=${groupId}`;
+    homeLink.textContent = 'Home';
+    homeLink.addEventListener('click', function(e) {
+        e.preventDefault();
+        navigateToGroupDirectory(groupId, '');
+    });
+    breadcrumb.appendChild(homeLink);
+    
+    // Add group name
+    const groupSpan = document.createElement('span');
+    groupSpan.className = 'group-context';
+    groupSpan.innerHTML = `<i class="fas fa-users"></i> ${groupName}`;
+    breadcrumb.appendChild(groupSpan);
+    
+    // Add directory path links
+    if (currentDir) {
+        let pathParts = [];
+        currentDir.split('/').forEach((part, index) => {
+            if (part) {
+                pathParts.push(part);
+                const pathSoFar = pathParts.join('/');
+                
+                const separator = document.createTextNode(' / ');
+                breadcrumb.appendChild(separator);
+                
+                const link = document.createElement('a');
+                link.href = `?group=${groupId}&dir=${encodeURIComponent(pathSoFar)}`;
+                link.textContent = part;
+                link.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    navigateToGroupDirectory(groupId, pathSoFar);
+                });
+                breadcrumb.appendChild(link);
+            }
+        });
+    }
+}
+
+// Add this to your existing initialization code
+function initFileSelection() {
+    const checkboxes = document.querySelectorAll('.file-checkbox');
+    const selectAll = document.getElementById('selectAll');
+    
+    function toggleActionButtons() {
+        const selectedCount = document.querySelectorAll('.file-checkbox:checked').length;
+        const isSingleSelected = selectedCount === 1;
+        
+        ['downloadBtn', 'deleteBtn', 'moveBtn', 'renameBtn'].forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (btn) {
+                btn.disabled = selectedCount === 0;
+                if (btnId === 'renameBtn') {
+                    btn.disabled = !isSingleSelected;
+                }
+            }
+        });
+    }
+    
+    selectAll?.addEventListener('change', function() {
+        checkboxes.forEach(checkbox => {
+            checkbox.checked = this.checked;
+        });
+        toggleActionButtons();
+    });
+    
+    checkboxes.forEach(checkbox => {
+        checkbox.addEventListener('change', function() {
+            if (!this.checked) {
+                selectAll.checked = false;
+            }
+            toggleActionButtons();
+        });
+    });
+    
+    toggleActionButtons();
+}
+</script>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Initialize checkboxes and selection
+    const checkboxes = document.querySelectorAll('.file-checkbox');
+    const selectAll = document.getElementById('selectAll');
+    const actionButtons = ['downloadBtn', 'deleteBtn', 'moveBtn', 'renameBtn'];
+    
+    // Toggle action buttons based on selection
+    function toggleActionButtons() {
+        const selectedCount = document.querySelectorAll('.file-checkbox:checked').length;
+        const isSingleSelected = selectedCount === 1;
+        
+        actionButtons.forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (btn) {
+                btn.disabled = selectedCount === 0;
+                
+                // Rename only works for single selection
+                if (btnId === 'renameBtn') {
+                    btn.disabled = !isSingleSelected;
+                }
+            }
+        });
+    }
+    
+    // Select all/none
+    selectAll.addEventListener('change', function() {
+        checkboxes.forEach(checkbox => {
+            checkbox.checked = this.checked;
+        });
+        toggleActionButtons();
+    });
+    
+    // Individual checkbox changes
+    checkboxes.forEach(checkbox => {
+        checkbox.addEventListener('change', function() {
+            if (!this.checked) {
+                selectAll.checked = false;
+            }
+            toggleActionButtons();
+        });
+    });
+    
+    // Initialize buttons
+    toggleActionButtons();
+});
+
+// Get selected files
+function getSelectedFiles() {
+    const selected = [];
+    const currentGroup = document.querySelector('.group-item.selected')?.dataset.groupId;
+    
+    document.querySelectorAll('.file-checkbox:checked').forEach(checkbox => {
+        const item = checkbox.closest('.file-list-item');
+        selected.push({
+            name: item.dataset.name,
+            type: item.dataset.type,
+            group_id: currentGroup || null
+        });
+    });
+    return selected;
+}
+
+// Get current directory
+function getCurrentDir() {
+    return document.querySelector('.breadcrumb').dataset.currentDir || '';
+}
+
+// Delete action
+document.getElementById('deleteBtn').addEventListener('click', function() {
+    const selected = getSelectedFiles();
+    if (selected.length === 0) return;
+    
+    if (confirm(`Are you sure you want to delete ${selected.length} item(s)?`)) {
+        fetch("/delete", {
+            method: "POST",
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                items: selected.map(item => item.name),
+                current_dir: getCurrentDir()
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                showToast('Items deleted successfully');
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                showToast('Error: ' + (data.error || 'Failed to delete items'), 'error');
+            }
+        })
+        .catch(error => {
+            showToast('Error: ' + error.message, 'error');
+        });
+    }
+});
+
+// Download action
+document.getElementById('downloadBtn').addEventListener('click', function() {
+    const selected = getSelectedFiles();
+    if (selected.length === 0) return;
+    
+    if (selected.length === 1) {
+        // Single file download
+        const file = selected[0];
+        const filepath = getCurrentDir() ? `${getCurrentDir()}/${file.name}` : file.name;
+        window.location.href = `/download_file/${encodeURIComponent(filepath)}`;
+    } else {
+        // Multiple files - create zip
+        fetch("/download_zip", {
+            method: "POST",
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                items: selected.map(item => item.name),
+                current_dir: getCurrentDir()
+            })
+        })
+        .then(response => {
+            if (response.ok) return response.blob();
+            throw new Error('Download failed');
+        })
+        .then(blob => {
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'download.zip';
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+        })
+        .catch(error => {
+            showToast('Error: ' + error.message, 'error');
+        });
+    }
+});
+
+// Rename action
+document.getElementById('renameBtn').addEventListener('click', function() {
+    const selected = getSelectedFiles();
+    if (selected.length !== 1) return;
+    
+    const item = selected[0];
+    const newName = prompt("Enter new name:", item.name);
+    if (!newName || newName === item.name) return;
+    
+    fetch("/rename", {
+        method: "POST",
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            old_name: item.name,
+            new_name: newName,
+            current_dir: getCurrentDir()
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            showToast('Item renamed successfully');
+            setTimeout(() => window.location.reload(), 1000);
+        } else {
+            showToast('Error: ' + (data.error || 'Failed to rename item'), 'error');
+        }
+    })
+    .catch(error => {
+        showToast('Error: ' + error.message, 'error');
+    });
+});
+
+// Move action
+document.getElementById('moveBtn').addEventListener('click', function() {
+    const selected = getSelectedFiles();
+    if (selected.length === 0) return;
+    
+    // Show the move modal
+    const modal = document.getElementById('moveModal');
+    modal.style.display = 'block';
+    
+    // Initialize move modal
+    document.getElementById('moveItemsList').innerHTML = selected.map(item => 
+        `<li>${item.name}</li>`
+    ).join('');
+    
+    // Load initial folder tree
+    loadMoveFolderTree();
+});
+
+// Helper function to show toast notifications
+function showToast(message, type = 'success') {
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.textContent = message;
+    document.body.appendChild(toast);
+    
+    setTimeout(() => {
+        toast.classList.add('show');
+        setTimeout(() => {
+            toast.classList.remove('show');
+            setTimeout(() => toast.remove(), 300);
+        }, 3000);
+    }, 100);
+}
+
+// Folder tree for move operation
+function loadMoveFolderTree() {
+    const rootFolder = document.querySelector('#moveModal .folder-tree > ul > li');
+    if (rootFolder) {
+        const nestedUl = rootFolder.querySelector('.nested');
+        if (nestedUl.children.length === 0) {
+            loadSubfolders(rootFolder);
+        }
+    }
+}
+
+function loadSubfolders(parentLi) {
+    const path = parentLi.getAttribute('data-path') || '';
+    const nestedUl = parentLi.querySelector('.nested');
+    
+    // Show loading indicator
+    nestedUl.innerHTML = '<li class="loading">Loading folders...</li>';
+    
+    fetch(`/get_subdirectories/${encodeURIComponent(path || 'root')}`)
+        .then(response => {
+            if (!response.ok) {
+                throw new Error(`Server error: ${response.status}`);
+            }
+            return response.json();
+        })
+        .then(data => {
+            if (data.error) {
+                throw new Error(data.error);
+            }
+            
+            // Clear the loading message
+            nestedUl.innerHTML = '';
+            
+            if (data.subdirs && data.subdirs.length > 0) {
+                data.subdirs.forEach(subdir => {
+                    const li = document.createElement('li');
+                    li.setAttribute('data-path', subdir.path);
+                    const safeId = `folder-${subdir.path.replace(/[^a-zA-Z0-9]/g, '-')}`;
+                    li.innerHTML = `
+                        <div class="folder-item">
+                            <input type="radio" name="destinationFolder" class="folder-radio" id="${safeId}">
+                            <label for="${safeId}" class="folder-label">
+                                <span class="folder-toggle"><i class="fas fa-folder"></i> ${subdir.name}</span>
+                            </label>
+                        </div>
+                        <ul class="nested"></ul>
+                    `;
+                    nestedUl.appendChild(li);
+                });
+            } else {
+                nestedUl.innerHTML = '<li class="empty-folder">No subfolders found</li>';
+            }
+        })
+        .catch(error => {
+            console.error('Folder loading error:', error);
+            nestedUl.innerHTML = '<li class="error">Failed to load folders</li>';
+        });
+}
+
+// Handle folder selection in the move modal
+document.addEventListener('change', function(e) {
+    if (e.target.classList.contains('folder-radio')) {
+        const radio = e.target;
+        if (radio.checked) {
+            const folderName = radio.nextElementSibling.querySelector('.folder-toggle').textContent.trim();
+            document.getElementById('moveTargetPath').textContent = folderName;
+            document.getElementById('confirmMoveBtn').disabled = false;
+            
+            // Highlight the selected folder
+            document.querySelectorAll('.folder-item').forEach(item => {
+                item.classList.remove('selected-folder');
+            });
+            radio.closest('.folder-item').classList.add('selected-folder');
+        }
+    }
+});
+
+// Handle folder toggles (expand/collapse)
+document.addEventListener('click', function(e) {
+    const toggle = e.target.closest('.folder-toggle');
+    if (!toggle) return;
+    
+    e.stopPropagation();
+    const parentLi = toggle.closest('li');
+    const nestedUl = parentLi.querySelector('.nested');
+    
+    // Toggle visibility
+    parentLi.classList.toggle('active');
+    
+    // Toggle folder icon
+    const icon = toggle.querySelector('i');
+    if (icon) {
+        icon.classList.toggle('fa-folder');
+        icon.classList.toggle('fa-folder-open');
+    }
+    
+    // Load subfolders if not already loaded
+    if (nestedUl && nestedUl.children.length === 0) {
+        loadSubfolders(parentLi);
+    }
+});
+
+// Confirm move action
+document.getElementById('confirmMoveBtn').addEventListener('click', function() {
+    const selected = getSelectedFiles();
+    if (selected.length === 0) return;
+    
+    const selectedRadio = document.querySelector('#moveModal .folder-radio:checked');
+    if (!selectedRadio) return;
+    
+    const selectedFolder = selectedRadio.closest('li');
+    const targetDir = selectedFolder.getAttribute('data-path') || '';
+    const folderName = selectedFolder.querySelector('.folder-toggle').textContent.trim();
+    
+    if (!confirm(`Move ${selected.length} item(s) to "${folderName}"?`)) {
+        return;
+    }
+    
+    fetch("/move", {
+        method: "POST",
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            items: selected.map(item => item.name),
+            source_dir: getCurrentDir(),
+            target_dir: targetDir
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            showToast('Items moved successfully');
+            setTimeout(() => window.location.reload(), 1000);
+        } else {
+            showToast('Error: ' + (data.error || 'Failed to move items'), 'error');
+        }
+    })
+    .catch(error => {
+        showToast('Error: ' + error.message, 'error');
+    });
+});
+
+// Close modals when clicking X
+document.querySelectorAll('.modal .close').forEach(closeBtn => {
+    closeBtn.addEventListener('click', function() {
+        this.closest('.modal').style.display = 'none';
+    });
+});
+
+// Close modals when clicking outside
+window.addEventListener('click', function(event) {
+    if (event.target.classList.contains('modal')) {
+        event.target.style.display = 'none';
+    }
+});
+const eventSource = new EventSource('/updates');
+eventSource.onmessage = function(e) {
+    const data = JSON.parse(e.data);
+    if (data.update === 'storage') {
+        updateStorageDisplay();
+    }
+};
+</script>
+{% endblock %}

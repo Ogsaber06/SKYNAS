@@ -1,0 +1,37 @@
+<!-- Update to handle group folders -->
+<li data-path="">
+    <span class="folder-toggle"><i class="fas fa-folder"></i> Home</span>
+    <ul class="nested">
+        {% if current_group %}
+            <!-- Show group-specific folders -->
+            {% for dir in dirs %}
+            <li data-path="{{ dir.path }}">
+                <span class="folder-toggle"><i class="fas fa-folder"></i> {{ dir.name }}</span>
+                <ul class="nested">
+                    {% for subdir in get_subdirectories(current_group, dir.path) %}
+                    <li data-path="{{ subdir.path }}">
+                        <span class="folder-toggle"><i class="fas fa-folder"></i> {{ subdir.name }}</span>
+                        <ul class="nested"></ul>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </li>
+            {% endfor %}
+        {% else %}
+            <!-- Show user folders -->
+            {% for dir in dirs %}
+            <li data-path="{{ dir.path }}">
+                <span class="folder-toggle"><i class="fas fa-folder"></i> {{ dir.name }}</span>
+                <ul class="nested">
+                    {% for subdir in get_subdirectories(username, dir.path) %}
+                    <li data-path="{{ subdir.path }}">
+                        <span class="folder-toggle"><i class="fas fa-folder"></i> {{ subdir.name }}</span>
+                        <ul class="nested"></ul>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </li>
+            {% endfor %}
+        {% endif %}
+    </ul>
+</li>
